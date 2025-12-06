@@ -1,0 +1,17 @@
+[package]
+name = "m365-analyzer"
+version = "1.0.0"
+edition = "2021"
+description = "High-performance M365 security log analyzer"
+
+[dependencies]
+csv = "1.3"
+serde = { version = "1.0", features = ["derive"] }
+clap = { version = "4.4", features = ["derive"] }
+chrono = { version = "0.4", features = ["serde"] }
+anyhow = "1.0"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
