@@ -3,35 +3,45 @@
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
-/// A single log entry from M365 CSV export
+/// A single log entry from M365 Sign-in Logs (CSV export)
+/// Supports both API exports and Azure Portal exports
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "PascalCase")]
-pub struct LogEntry {
-    #[serde(alias = "timeGenerated")]
+pub struct SignInEntry {
+    // Time field - API: TimeGenerated, Portal: Date (UTC)
+    #[serde(alias = "timeGenerated", alias = "Date (UTC)")]
     pub time_generated: Option<String>,
 
-    #[serde(alias = "userPrincipalName")]
+    // User field - API: UserPrincipalName, Portal: Username (User is a different column)
+    #[serde(alias = "userPrincipalName", alias = "Username")]
     pub user_principal_name: Option<String>,
 
-    #[serde(alias = "userId")]
+    // User ID
+    #[serde(alias = "userId", alias = "User ID")]
     pub user_id: Option<String>,
 
-    #[serde(alias = "clientAppUsed")]
+    // Client app
+    #[serde(alias = "clientAppUsed", alias = "Client app")]
     pub client_app_used: Option<String>,
 
-    #[serde(alias = "userAgent")]
+    // User agent
+    #[serde(alias = "userAgent", alias = "User agent")]
     pub user_agent: Option<String>,
 
-    #[serde(alias = "iPAddress", alias = "ipAddress")]
+    // IP Address - API: IPAddress, Portal: IP address
+    #[serde(alias = "iPAddress", alias = "ipAddress", alias = "IP address")]
     #[serde(rename = "IPAddress")]
     pub ip_address: Option<String>,
 
+    // Location
     #[serde(alias = "location")]
     pub location: Option<String>,
 
-    #[serde(alias = "deviceDetail")]
+    // Device detail
+    #[serde(alias = "deviceDetail", alias = "Device ID")]
     pub device_detail: Option<String>,
 
+    // Risk fields (not in portal exports usually)
     #[serde(alias = "riskDetail")]
     pub risk_detail: Option<String>,
 
@@ -44,26 +54,31 @@ pub struct LogEntry {
     #[serde(alias = "riskState")]
     pub risk_state: Option<String>,
 
-    #[serde(alias = "conditionalAccessStatus")]
+    // Conditional access
+    #[serde(alias = "conditionalAccessStatus", alias = "Conditional Access")]
     pub conditional_access_status: Option<String>,
 
-    #[serde(alias = "appDisplayName")]
+    // App display name - API: AppDisplayName, Portal: Application
+    #[serde(alias = "appDisplayName", alias = "Application")]
     pub app_display_name: Option<String>,
 
-    #[serde(alias = "resourceDisplayName")]
+    // Resource - API: ResourceDisplayName, Portal: Resource  
+    #[serde(alias = "resourceDisplayName", alias = "Resource")]
     pub resource_display_name: Option<String>,
 
-    #[serde(alias = "resultType")]
+    // Result type - API: ResultType, Portal: Sign-in error code or Status
+    #[serde(alias = "resultType", alias = "Sign-in error code")]
     pub result_type: Option<String>,
 
-    #[serde(alias = "resultDescription")]
+    // Result description - API: ResultDescription, Portal: Failure reason (Status is separate)
+    #[serde(alias = "resultDescription", alias = "Failure reason")]
     pub result_description: Option<String>,
 
     #[serde(alias = "category")]
     pub category: Option<String>,
 }
 
-impl LogEntry {
+impl SignInEntry {
     /// Get the user identifier (principal name or user ID)
     pub fn user(&self) -> &str {
         self.user_principal_name
@@ -112,11 +127,17 @@ impl LogEntry {
         )
     }
 
-    /// Check if this is a failed login
+    /// Check if this sign-in was successful (result_type == "0")
+    /// Azure AD uses "0" for success, any other code indicates failure
+    pub fn is_success(&self) -> bool {
+        self.result_type.as_deref() == Some("0")
+    }
+
+    /// Check if this is a failed login (any result that is NOT "0")
+    /// Azure AD uses "0" for success, any other code indicates failure
     pub fn is_failed(&self) -> bool {
-        self.result_type
-            .as_ref()
-            .map(|r| r.to_lowercase().contains("fail"))
+        self.result_type.as_ref()
+            .map(|r| r != "0")
             .unwrap_or(false)
     }
 
@@ -127,6 +148,116 @@ impl LogEntry {
             .map(|s| s.to_lowercase().contains("block"))
             .unwrap_or(false)
     }
+}
+
+/// A single log entry from M365 Unified Audit Logs (CSV export)
+/// Supports both Unified Audit Log API and Azure AD Audit portal exports
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct AuditLogEntry {
+    // Timestamp - API: CreationTime, Portal: Date (UTC)
+    #[serde(alias = "CreationTime", alias = "Date (UTC)")]
+    pub creation_time: Option<String>,
+
+    // Operation - API: Operation, Portal: Activity
+    #[serde(alias = "Operation", alias = "Activity")]
+    pub operation: Option<String>,
+
+    // Workload/Service - API: Workload, Portal: Service
+    #[serde(alias = "Workload", alias = "Service")]
+    pub workload: Option<String>,
+
+    #[serde(alias = "ObjectId")]
+    pub object_id: Option<String>,
+
+    // User - API: UserId, Portal: ActorUserPrincipalName
+    #[serde(alias = "UserId", alias = "ActorUserPrincipalName")]
+    pub user_id: Option<String>,
+
+    // IP - API: ClientIP, Portal: IPAddress
+    #[serde(alias = "ClientIP", alias = "IPAddress")]
+    pub client_ip: Option<String>,
+
+    // Result - API: ResultStatus, Portal: Result
+    #[serde(alias = "ResultStatus", alias = "Result")]
+    pub result_status: Option<String>,
+
+    #[serde(alias = "Parameters")]
+    pub parameters: Option<String>, // Often JSON array in string format
+
+    #[serde(alias = "ExtendedProperties")]
+    pub extended_properties: Option<String>,
+
+    // User Agent
+    #[serde(alias = "UserAgent", alias = "User Agent")]
+    pub user_agent: Option<String>,
+    
+    // Category (Portal only)
+    #[serde(alias = "Category")]
+    pub category: Option<String>,
+}
+
+impl AuditLogEntry {
+    pub fn timestamp(&self) -> Option<DateTime<Utc>> {
+        self.creation_time
+            .as_ref()
+            .and_then(|ts| DateTime::parse_from_rfc3339(ts).ok())
+            .map(|dt| dt.with_timezone(&Utc))
+    }
+
+    pub fn user(&self) -> &str {
+        self.user_id.as_deref().unwrap_or("Unknown")
+    }
+
+    pub fn ip(&self) -> &str {
+        self.client_ip.as_deref().unwrap_or("")
+    }
+}
+
+/// A single log entry from Microsoft Defender for Endpoint (MDE)
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct DefenderEntry {
+    #[serde(alias = "Event Time")]
+    pub event_time: Option<String>,
+
+    #[serde(alias = "Machine Id")]
+    pub machine_id: Option<String>,
+
+    #[serde(alias = "Computer Name")]
+    pub computer_name: Option<String>,
+
+    #[serde(alias = "Action Type")]
+    pub action_type: Option<String>,
+
+    #[serde(alias = "Alert Ids")]
+    pub alert_ids: Option<String>,
+
+    #[serde(alias = "Categories")]
+    pub categories: Option<String>,
+
+    #[serde(alias = "Severities")]
+    pub severities: Option<String>,
+    
+    #[serde(alias = "Remote IP")]
+    pub remote_ip: Option<String>,
+}
+
+impl DefenderEntry {
+    pub fn timestamp(&self) -> Option<DateTime<Utc>> {
+        self.event_time
+            .as_ref()
+            .and_then(|ts| DateTime::parse_from_rfc3339(ts).ok())
+            .map(|dt| dt.with_timezone(&Utc))
+    }
+}
+
+/// Container for all log data
+#[derive(Debug, Default)]
+pub struct LogDataSet {
+    pub sign_ins: Vec<SignInEntry>,
+    pub audit_logs: Vec<AuditLogEntry>,
+    pub defender_logs: Vec<DefenderEntry>,
 }
 
 /// Severity levels for anomalies and insights
@@ -167,6 +298,10 @@ pub struct Anomaly {
     pub affected_count: usize,
     pub confidence: f64,
     pub recommendation: String,
+    pub affected_user: String,
+    pub affected_ip: String,
+    pub location: String,
+    pub detail: String,
 }
 
 /// A security insight
@@ -181,9 +316,11 @@ pub struct SecurityInsight {
 }
 
 /// Statistics summary
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Statistics {
-    pub total_entries: usize,
+    pub total_signins: usize,
+    pub total_audit_logs: usize,
+    pub total_defender_logs: usize,
     pub unique_users: usize,
     pub unique_ips: usize,
     pub unique_locations: usize,
@@ -202,6 +339,26 @@ pub struct TopItem {
     pub extra: Option<String>,
 }
 
+/// A reconstructed user session
+#[derive(Debug, Clone)]
+pub struct UserSession {
+    pub user: String,
+    pub start_time: DateTime<Utc>,
+    pub end_time: DateTime<Utc>,
+    pub sign_in: SignInEntry,
+    pub activities: Vec<AuditLogEntry>,
+    pub risk_score: f64,
+    pub anomalies: Vec<Anomaly>,
+}
+
+/// Behavioral profile for a user
+#[derive(Debug, Clone, Default)]
+pub struct BehavioralProfile {
+    pub user: String,
+    pub risk_score: f64,
+    pub rare_events: Vec<String>,
+}
+
 /// Complete analysis results
 #[derive(Debug, Clone)]
 pub struct AnalysisResults {
@@ -213,4 +370,6 @@ pub struct AnalysisResults {
     pub top_locations: Vec<TopItem>,
     pub time_range: (String, String),
     pub risk_distribution: Vec<(String, usize)>,
+    pub sessions: Vec<UserSession>,
+    pub user_profiles: Vec<BehavioralProfile>,
 }
